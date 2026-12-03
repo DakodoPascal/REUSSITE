@@ -1,127 +1,770 @@
-'use strict';
+"use strict";
 
-/* 100% DE RÉUSSITE — application web connectée à Supabase.
-   Les données métier sont enregistrées dans PostgreSQL et Supabase Storage.
-   Le jeton de connexion utilise uniquement la session de l'onglet en cours. */
+/* 100% DE RÉUSSITE — application web connectée à Supabase. Les données métier sont enregistrées dans PostgreSQL et Supabase Storage. Le jeton de connexion utilise uniquement la session de l'onglet en cours. */
 
 const CONFIG = window.SUPABASE_CONFIG || {};
-const SUPABASE_URL = CONFIG.url || '';
-const SUPABASE_ANON_KEY = CONFIG.anonKey || '';
-const BUCKET = 'school-documents';
-const TERMS = ['1er trimestre', '2e trimestre', '3e trimestre'];
-const SUBJECTS = ['Communication écrite','Lecture','Mathématiques','PCT','SVT','Anglais','Allemand','Espagnol','Économie','Histoire-Géographie','Philosophie','Musique','Sport','Conduite'];
-const $ = (selector, parent=document) => parent.querySelector(selector);
-const $$ = (selector, parent=document) => Array.from(parent.querySelectorAll(selector));
-const valueOf = selector => ($(selector)?.value || '').trim();
-const setValue = (selector,value) => { const el=$(selector); if(el) el.value=value ?? ''; };
-const setText = (selector,value) => { const el=$(selector); if(el) el.textContent=value ?? ''; };
-const makeElement = (tag,cls,text) => { const el=document.createElement(tag); if(cls) el.className=cls; if(text!==undefined) el.textContent=String(text); return el; };
-const money = value => new Intl.NumberFormat('fr-FR').format(Number(value)||0)+' FCFA';
-const dateFr = value => { if(!value) return '—'; const d=new Date(String(value).length===10?value+'T00:00:00':value); return Number.isNaN(d.getTime())?String(value):new Intl.DateTimeFormat('fr-FR').format(d); };
-const safeName = value => String(value||'fichier').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9._-]/g,'-');
-const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SUPABASE_URL = CONFIG.url || "";
+const SUPABASE_ANON_KEY = CONFIG.anonKey || "";
+const BUCKET = "school-documents";
+const TERMS = ["1er trimestre", "2e trimestre", "3e trimestre"];
+const SUBJECTS = [
+  "Communication écrite",
+  "Lecture",
+  "Mathématiques",
+  "PCT",
+  "SVT",
+  "Anglais",
+  "Allemand",
+  "Espagnol",
+  "Économie",
+  "Histoire-Géographie",
+  "Philosophie",
+  "Musique",
+  "Sport",
+  "Conduite",
+];
+const $ = (selector, parent = document) => parent.querySelector(selector);
+const $$ = (selector, parent = document) =>
+  Array.from(parent.querySelectorAll(selector));
+const valueOf = (selector) => ($(selector)?.value || "").trim();
+const setValue = (selector, value) => {
+  const el = $(selector);
+  if (el) el.value = value ?? "";
+};
+const setText = (selector, value) => {
+  const el = $(selector);
+  if (el) el.textContent = value ?? "";
+};
+const makeElement = (tag, cls, text) => {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined) el.textContent = String(text);
+  return el;
+};
+const money = (value) =>
+  new Intl.NumberFormat("fr-FR").format(Number(value) || 0) + " FCFA";
+const dateFr = (value) => {
+  if (!value) return "—";
+  const d = new Date(String(value).length === 10 ? value + "T00:00:00" : value);
+  return Number.isNaN(d.getTime())
+    ? String(value)
+    : new Intl.DateTimeFormat("fr-FR").format(d);
+};
+const safeName = (value) =>
+  String(value || "fichier")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]/g, "-");
+const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[
+        c
+      ])
+  );
 
-let db=null, currentUser=null, currentRole=null, currentStudent=null, libraryRows=[];
-let authSubscription=null;
+let db = null,
+  currentUser = null,
+  currentRole = null,
+  currentStudent = null,
+  libraryRows = [];
+let authSubscription = null;
 
-function toast(message,error=false){const el=$('#toast');if(!el)return;el.textContent=message;el.style.background=error?'#a83232':'#123b70';el.classList.add('show');window.setTimeout(()=>el.classList.remove('show'),3600);}
-function authMessage(message,error=true){const el=$('#auth-message');if(el){el.textContent=message;el.style.color=error?'#b13c3c':'#13806c';}}
-function banner(message,state=''){const el=$('#connection-banner');if(el){el.textContent=message;el.className='connection-banner '+state;}}
-function friendlyError(error){const m=error?.message||'Une erreur inattendue est survenue.';if(/Invalid login credentials/i.test(m))return 'Adresse e-mail ou mot de passe incorrect.';if(/Email not confirmed/i.test(m))return 'Confirmez votre adresse e-mail avant de vous connecter.';if(/User already registered/i.test(m))return 'Cette adresse e-mail possède déjà un compte.';if(/row-level security|permission denied/i.test(m))return 'Accès refusé par les règles de sécurité. Vérifiez le script SQL et les droits de votre compte.';if(/Failed to fetch|NetworkError/i.test(m))return 'Connexion impossible. Vérifiez Internet et la configuration Supabase.';return m;}
-async function action(button,fn){if(button){button.disabled=true;button.dataset.label=button.textContent;button.textContent='Traitement…';}try{await fn();}catch(e){console.error(e);toast(friendlyError(e),true);}finally{if(button){button.disabled=false;button.textContent=button.dataset.label||button.textContent;delete button.dataset.label;}}}
-function showAuthMode(mode){$('#login-form')?.classList.toggle('hidden',mode!=='login');$('#register-form')?.classList.toggle('hidden',mode!=='register');$('#password-recovery-form')?.classList.toggle('hidden',mode!=='recovery');$('.auth-tabs')?.classList.toggle('hidden',mode==='recovery');$('#show-login')?.classList.toggle('active',mode==='login');$('#show-register')?.classList.toggle('active',mode==='register');authMessage('');}
-function isAdmin(){return ['admin','super_admin'].includes(currentRole);}
-function isSuperAdmin(){return currentRole==='super_admin';}
-function isStaff(){return ['teacher','admin','super_admin'].includes(currentRole);}
-function updateHeader(){const name=[currentUser?.first_name,currentUser?.last_name].filter(Boolean).join(' ')||currentUser?.email||'Utilisateur';setText('#topbar-name',name);setText('#topbar-role',({student:'Élève',parent:'Parent / Tuteur',teacher:'Enseignant',admin:'Administrateur',super_admin:'Super administrateur'}[currentRole]||currentRole||''));setText('#topbar-avatar',name.charAt(0).toUpperCase());}
-function showSignedOut(){currentUser=null;currentRole=null;currentStudent=null;$('#app-shell')?.classList.add('hidden');$('#auth-screen')?.classList.remove('hidden');showAuthMode('login');}
-async function fetchProfile(user){const {data,error}=await db.from('profiles').select('*').eq('id',user.id).single();if(error)throw error;return {...data,email:user.email};}
-async function activateUser(user){if(!user){showSignedOut();return;}try{const profile=await fetchProfile(user);if(profile.account_status!=='active'){await db.auth.signOut();showSignedOut();authMessage('Ce compte est désactivé. Contactez l’administration.');return;}currentUser=profile;currentRole=profile.role;$('#auth-screen').classList.add('hidden');$('#app-shell').classList.remove('hidden');updateHeader();await startApplication();banner('Connexion sécurisée à Supabase active','ok');}catch(e){console.error(e);await db.auth.signOut();showSignedOut();authMessage('Profil scolaire introuvable. Vérifiez que le script SQL a bien été exécuté.');}}
-
-async function registerAccount(event){event.preventDefault();await action($('#register-form button[type="submit"]'),async()=>{const first_name=valueOf('#register-firstname'),last_name=valueOf('#register-lastname'),email=valueOf('#register-email').toLowerCase(),password=$('#register-password').value,role=valueOf('#register-role')==='parent'?'parent':'student';if(!first_name||!last_name||password.length<8)throw new Error('Renseignez les informations et un mot de passe d’au moins 8 caractères.');const {data,error}=await db.auth.signUp({email,password,options:{data:{first_name,last_name,role}}});if(error)throw error;$('#register-form').reset();if(data.session){await activateUser(data.user);toast('Compte créé.');}else{showAuthMode('login');authMessage('Compte créé. Ouvrez le lien de confirmation envoyé par e-mail, puis connectez-vous.',false);}});}
-async function loginAccount(event){event.preventDefault();await action($('#login-form button[type="submit"]'),async()=>{const email=valueOf('#login-email').toLowerCase(),password=$('#login-password').value;if(!email||!password)throw new Error('Saisissez votre e-mail et votre mot de passe.');const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;$('#login-form').reset();await activateUser(data.user);});}
-async function requestPasswordReset(){const email=valueOf('#login-email').toLowerCase();if(!email){authMessage('Saisissez d’abord votre adresse e-mail dans le formulaire de connexion.');return;}const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:window.location.href.split('#')[0]});if(error)throw error;authMessage('Un lien de réinitialisation a été envoyé par e-mail.',false);}
-async function completePasswordRecovery(event){event.preventDefault();await action($('#password-recovery-form button[type="submit"]'),async()=>{const password=valueOf('#recovery-password');if(password.length<8)throw new Error('Le mot de passe doit contenir au moins 8 caractères.');const {error}=await db.auth.updateUser({password});if(error)throw error;await db.auth.signOut();$('#password-recovery-form').reset();showSignedOut();authMessage('Mot de passe modifié. Vous pouvez vous connecter.',false);});}
-async function logout(){const {error}=await db.auth.signOut();if(error)throw error;showSignedOut();toast('Vous êtes déconnecté.');}
-
-function applyRoleNavigation(){const adminLink=$('.nav-link[data-view="dashboard-admin"]');if(adminLink)adminLink.classList.toggle('hidden',!isAdmin());const studentsLink=$('.nav-link[data-view="dashboard-eleves"]');if(studentsLink)studentsLink.classList.toggle('hidden',!isStaff());$$('.admin-only').forEach(el=>el.classList.toggle('hidden',!isAdmin()));}
-function navigateTo(name){const panel=$('#view-'+name);if(!panel)return;if(name==='dashboard-admin'&&!isAdmin())return;if(name==='dashboard-eleves'&&!isStaff())return;$$('.view-panel').forEach(el=>el.classList.add('hidden'));panel.classList.remove('hidden');$$('.nav-link[data-view]').forEach(el=>el.classList.toggle('active',el.dataset.view===name));setText('#current-page-title',$('.nav-link[data-view="'+name+'"]')?.textContent.trim()||name);$('#sidebar')?.classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});if(name==='bulletin')void loadBulletin();if(name==='facturation')void loadPayments();if(name==='dashboard-admin'&&isAdmin())void loadAdmin();if(name==='nouvelle-inscription')void loadMyApplications();if(name==='promotion')void loadPromotions();}
-
-async function getMyStudent(){currentStudent=null;if(currentRole==='student'){const {data,error}=await db.from('students').select('*').eq('user_id',currentUser.id).maybeSingle();if(error)throw error;currentStudent=data;}else if(currentRole==='parent'){const {data:links,error}=await db.from('parent_student_links').select('student_id').eq('parent_id',currentUser.id);if(error)throw error;if(links?.length){const {data,error:studentError}=await db.from('students').select('*').in('id',links.map(x=>x.student_id)).order('last_name');if(studentError)throw studentError;currentStudent=data?.[0]||null;}}}
-async function renderProfile(){setValue('#profile-lastname',currentUser.last_name);setValue('#profile-firstname',currentUser.first_name);setValue('#profile-gender',currentUser.gender||'');setValue('#profile-birthdate',currentUser.birth_date||'');setValue('#profile-birthplace',currentUser.birth_place||'');setValue('#profile-phone',currentUser.phone||'');setValue('#profile-email',currentUser.email||'');setValue('#profile-address',currentUser.address||'');setValue('#profile-father',currentUser.father_name||'');setValue('#profile-mother',currentUser.mother_name||'');setText('#profile-display-name',[currentUser.first_name,currentUser.last_name].filter(Boolean).join(' ')||currentUser.email);setText('#profile-display-id','Identifiant : '+(currentUser.public_id||currentUser.id));const box=$('#profile-photo-preview');if(box){box.textContent='👤';if(currentUser.avatar_path){const {data,error}=await db.storage.from(BUCKET).createSignedUrl(currentUser.avatar_path,1800);if(!error){const img=makeElement('img');img.src=data.signedUrl;img.alt='Photo de profil';box.replaceChildren(img);}}}}
-async function saveProfile(event){event.preventDefault();await action($('#personal-profile-form button[type="submit"]'),async()=>{const updates={first_name:valueOf('#profile-firstname'),last_name:valueOf('#profile-lastname'),gender:valueOf('#profile-gender')||null,birth_date:valueOf('#profile-birthdate')||null,birth_place:valueOf('#profile-birthplace')||null,phone:valueOf('#profile-phone')||null,address:valueOf('#profile-address')||null,father_name:valueOf('#profile-father')||null,mother_name:valueOf('#profile-mother')||null};const {data,error}=await db.from('profiles').update(updates).eq('id',currentUser.id).select().single();if(error)throw error;currentUser={...currentUser,...data};updateHeader();await renderProfile();setText('#profile-status','Profil enregistré dans Supabase.');toast('Profil mis à jour.');});}
-async function saveProfilePhoto(event){const file=event.target.files?.[0];if(!file)return;if(!file.type.startsWith('image/')||file.size>5*1024*1024){toast('Choisissez une image de 5 Mo maximum.',true);event.target.value='';return;}await action(null,async()=>{const path=`${currentUser.id}/profile/${crypto.randomUUID()}-${safeName(file.name)}`;const {error:upError}=await db.storage.from(BUCKET).upload(path,file,{contentType:file.type,upsert:false});if(upError)throw upError;const {data,error}=await db.from('profiles').update({avatar_path:path}).eq('id',currentUser.id).select().single();if(error)throw error;currentUser={...currentUser,...data};await renderProfile();toast('Photo enregistrée dans Supabase Storage.');});event.target.value='';}
-
-let classRows=[];
-async function loadClasses(){const {data,error}=await db.from('school_classes').select('name,level,sort_order').order('sort_order');if(error)throw error;classRows=data||[];['#schedule-class','#new-class','#promotion-class','#schedule-admin-class'].forEach(sel=>{const el=$(sel);if(!el)return;const old=el.value;el.replaceChildren();const first=makeElement('option','',sel==='#schedule-class'?'Choisir une classe':'Sélectionner une classe');first.value='';el.append(first);const groups=new Map();classRows.forEach(x=>{if(!groups.has(x.level))groups.set(x.level,[]);groups.get(x.level).push(x);});groups.forEach((rows,level)=>{const group=makeElement('optgroup');group.label=level;rows.forEach(x=>{const op=makeElement('option','',x.name);op.value=x.name;group.append(op);});el.append(group);});if(classRows.some(x=>x.name===old))el.value=old;});}
-async function loadDashboardStats(){if(!isStaff())return;const {data:students,error}=await db.from('students').select('id,gender,class_name,status');if(error)throw error;const active=(students||[]).filter(x=>x.status==='active');const {count:teachers,error:te}=await db.from('school_staff').select('id',{count:'exact',head:true}).eq('position','Enseignant').eq('is_active',true);if(te)throw te;const {count:classes,error:ce}=await db.from('school_classes').select('id',{count:'exact',head:true});if(ce)throw ce;setText('#admin-student-count',active.length);setText('#student-total-big',active.length);setText('#teacher-count',teachers||0);setText('#class-count',classes||0);setText('#boys-total',active.filter(x=>x.gender==='Masculin').length);setText('#girls-total',active.filter(x=>x.gender==='Féminin').length);const body=$('#class-stats-body');if(body){body.replaceChildren();classRows.forEach((cl,i)=>{const rows=active.filter(s=>s.class_name===cl.name);const tr=document.createElement('tr');[cl.name,rows.filter(x=>x.gender==='Masculin').length,rows.filter(x=>x.gender==='Féminin').length,rows.length].forEach(v=>tr.append(makeElement('td','',v)));body.append(tr);});const total=document.createElement('tr');['TOTAL',active.filter(x=>x.gender==='Masculin').length,active.filter(x=>x.gender==='Féminin').length,active.length].forEach(v=>total.append(makeElement('th','',v)));$('#class-stats-foot')?.replaceChildren(total);}}
-
-async function loadAnnouncements(){const {data,error}=await db.from('announcements').select('id,title,body,published_at').eq('is_published',true).order('published_at',{ascending:false}).limit(30);if(error)throw error;const home=$('#home-announcements'),list=$('#announcements-list');home?.replaceChildren();list?.replaceChildren();if(!data?.length){home?.append(makeElement('p','muted','Aucune annonce publiée.'));list?.append(makeElement('p','muted','Aucune annonce publiée.'));return;}data.slice(0,3).forEach(row=>{if(!home)return;const item=makeElement('div','compact-item');item.append(makeElement('span','compact-dot'));const content=makeElement('div');content.append(makeElement('strong','',row.title),makeElement('small','',row.body));item.append(content);home.append(item);});data.forEach(row=>{if(!list)return;const card=makeElement('article','announcement-card'),date=makeElement('div','announcement-date'),published=new Date(row.published_at||row.created_at);date.append(makeElement('strong','',String(published.getDate()).padStart(2,'0')),makeElement('small','',new Intl.DateTimeFormat('fr-FR',{month:'short'}).format(published).toUpperCase()));const content=makeElement('div');content.append(makeElement('h3','',row.title),makeElement('p','',row.body));card.append(date,content);list.append(card);});}
-
-async function loadLibrary(){const {data,error}=await db.from('library_books').select('*').eq('is_active',true).order('title');if(error)throw error;libraryRows=data||[];renderLibrary();}
-function renderLibrary(){const container=$('#library-grid');if(!container)return;const q=valueOf('#book-search').toLocaleLowerCase('fr'),category=valueOf('#book-filter')||'Toutes';container.replaceChildren();const rows=libraryRows.filter(b=>(category==='Toutes'||b.subject===category)&&`${b.title} ${b.author||''} ${b.subject||''}`.toLocaleLowerCase('fr').includes(q));if(!rows.length){container.append(makeElement('p','muted','Aucun ouvrage disponible.'));return;}rows.forEach(book=>{const card=makeElement('article','book-card');card.append(makeElement('div','book-cover',book.book_code||'LIVRE'));const info=makeElement('div');info.append(makeElement('h3','',book.title),makeElement('p','',book.author||'Auteur non renseigné'),makeElement('span','book-tag',book.subject||''),makeElement('small','',`Disponibles : ${book.available_copies}`));const btn=makeElement('button','btn primary small','Demander ce livre');btn.type='button';btn.disabled=Number(book.available_copies)<=0;btn.addEventListener('click',()=>void requestBook(book));info.append(btn);card.append(info);container.append(card);});}
-async function requestBook(book){await action(null,async()=>{const {error}=await db.from('book_requests').insert({user_id:currentUser.id,book_id:book.id});if(error)throw error;toast('Demande de livre enregistrée.');});}
-
-async function resolveCurrentStudentId(){if(currentStudent?.id)return currentStudent.id;const {data,error}=await db.from('students').select('id').eq('user_id',currentUser.id).maybeSingle();if(error)throw error;if(data?.id)return data.id;if(currentRole==='parent'){const {data:links,error:le}=await db.from('parent_student_links').select('student_id').eq('parent_id',currentUser.id).limit(1);if(le)throw le;return links?.[0]?.student_id||null;}return null;}
-async function loadBulletin(){const body=$('#marks-body');if(!body)return;body.replaceChildren();const studentId=await resolveCurrentStudentId();if(!studentId){body.append(makeElement('tr','',''));const td=body.lastChild.appendChild(makeElement('td','empty-cell','Aucun élève n’est encore associé à ce compte.'));td.colSpan=4;setText('#marks-total','—');setText('#marks-average','—');return;}const {data:student,error:se}=await db.from('students').select('*').eq('id',studentId).single();if(se)throw se;currentStudent=student;setText('#report-student-name',`Élève : ${student.first_name} ${student.last_name}`);setText('#report-student-class',`Classe : ${student.class_name||'Non renseignée'}`);const term=valueOf('#report-term')||TERMS[0];const {data:grades,error}=await db.from('grades').select('*').eq('student_id',studentId).eq('term',term).order('subject');if(error)throw error;let total=0,coeff=0;(grades||[]).forEach(g=>{const points=Number(g.score)*Number(g.coefficient);total+=points;coeff+=Number(g.coefficient);const tr=document.createElement('tr');[g.subject,`${Number(g.score).toFixed(2)}/20`,g.coefficient,points.toFixed(2)].forEach(v=>tr.append(makeElement('td','',v)));body.append(tr);});if(!grades?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucune note publiée pour cette période.');td.colSpan=4;tr.append(td);body.append(tr);}setText('#marks-total',total.toFixed(2));setText('#marks-average',coeff?(total/coeff).toFixed(2)+'/20':'—');setText('#marks-appreciation',coeff?'Moyenne calculée à partir des notes et coefficients publiés.':'Les résultats apparaîtront après leur publication.');}
-
-async function loadTimetable(){const className=valueOf('#schedule-class'),body=$('#schedule-body');if(!body)return;body.replaceChildren();if(!className){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Choisissez une classe.');td.colSpan=4;tr.append(td);body.append(tr);return;}const {data,error}=await db.from('timetable_entries').select('*').eq('class_name',className).order('day_of_week').order('start_time');if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucun cours programmé pour cette classe.');td.colSpan=4;tr.append(td);body.append(tr);return;}const days=['','Lundi','Mardi','Mercredi','Jeudi','Vendredi'];data.forEach(row=>{const tr=document.createElement('tr');[days[row.day_of_week]||'—',`${String(row.start_time).slice(0,5)} – ${String(row.end_time).slice(0,5)}`,row.subject,row.teacher_name||'—'].forEach(v=>tr.append(makeElement('td','',v)));body.append(tr);});}
-
-async function loadNews(){const container=$('#news-list');if(!container)return;container.replaceChildren();const {data,error}=await db.from('news_posts').select('category,title,body,source,created_at').eq('is_published',true).order('created_at',{ascending:false}).limit(30);if(error)throw error;if(!data?.length){container.append(makeElement('p','muted','Aucune actualité n’a encore été publiée par l’établissement.'));return;}data.forEach(item=>{const card=makeElement('article','news-card');card.append(makeElement('span','news-category',item.category),makeElement('h3','',item.title),makeElement('p','',item.body),makeElement('small','news-source',item.source||dateFr(item.created_at)));container.append(card);});}
-
-async function loadPayments(){const body=$('#receipts-body');if(!body)return;body.replaceChildren();const studentId=await resolveCurrentStudentId();if(!studentId){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucun élève associé à ce compte.');td.colSpan=5;tr.append(td);body.append(tr);return;}const {data,error}=await db.from('payments').select('*,students(first_name,last_name)').eq('student_id',studentId).order('created_at',{ascending:false});if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucune déclaration de paiement.');td.colSpan=6;tr.append(td);body.append(tr);return;}data.forEach(p=>{const tr=document.createElement('tr');[dateFr(p.payment_date),p.category,money(p.amount),p.reference||'—',p.status==='confirmed'?'Confirmé':p.status==='rejected'?'Rejeté':'En attente'].forEach(v=>tr.append(makeElement('td','',v)));const actionCell=document.createElement('td');if(p.status==='confirmed'){const btn=makeElement('button','table-action','Imprimer');btn.type='button';btn.addEventListener('click',()=>printReceipt(p));actionCell.append(btn);}else actionCell.textContent='Disponible après validation';tr.append(actionCell);body.append(tr);});}
-
-async function submitNewStudent(event){event.preventDefault();await action($('#new-student-form button[type="submit"]'),async()=>{const docs=[];for(const selector of ['#doc-photo','#doc-ans','#doc-cip','#doc-certificate','#doc-report']){const input=$(selector);for(const file of Array.from(input?.files||[])){if(file.size>10*1024*1024)throw new Error(`${file.name} dépasse 10 Mo.`);const path=`${currentUser.id}/admissions/${crypto.randomUUID()}-${safeName(file.name)}`;const {error}=await db.storage.from(BUCKET).upload(path,file,{contentType:file.type||'application/octet-stream'});if(error)throw error;docs.push(path);}}const row={submitted_by:currentUser.id,first_name:valueOf('#new-firstname'),last_name:valueOf('#new-lastname'),gender:valueOf('#new-gender'),birth_date:valueOf('#new-birthdate'),phone:valueOf('#new-phone'),email:valueOf('#new-email')||null,requested_class:valueOf('#new-class'),country:valueOf('#new-country'),department:valueOf('#new-department'),commune:valueOf('#new-commune'),district:valueOf('#new-district')||null,village:valueOf('#new-village')||null,father_contact:valueOf('#new-father')||null,mother_contact:valueOf('#new-mother')||null,guardian_contact:valueOf('#new-guardian')||null,document_paths:docs,status:'pending'};const {data,error}=await db.from('admission_applications').insert(row).select('id').single();if(error)throw error;$('#new-student-form').reset();setText('#new-student-status',`Dossier ${data.id.slice(0,8)} transmis à l’administration.`);toast('Demande enregistrée dans Supabase.');await loadMyApplications();});}
-async function loadMyApplications(){const body=$('#my-applications-body');if(!body)return;body.replaceChildren();const {data,error}=await db.from('admission_applications').select('id,first_name,last_name,requested_class,status,created_at').eq('submitted_by',currentUser.id).order('created_at',{ascending:false});if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucune demande déposée.');td.colSpan=4;tr.append(td);body.append(tr);return;}data.forEach(a=>{const tr=document.createElement('tr');[dateFr(a.created_at),`${a.first_name} ${a.last_name}`,a.requested_class,a.status==='approved'?'Validé':a.status==='rejected'?'Refusé':'En attente'].forEach(v=>tr.append(makeElement('td','',v)));body.append(tr);});}
-async function submitPromotion(event){event.preventDefault();await action($('#promotion-form button[type="submit"]'),async()=>{const studentId=await resolveCurrentStudentId();const row={user_id:currentUser.id,student_id:studentId,first_name:valueOf('#promotion-firstname'),last_name:valueOf('#promotion-lastname'),requested_class:valueOf('#promotion-class'),annual_average:Number(valueOf('#promotion-average').replace(',','.')),current_rank:Number(valueOf('#promotion-rank')),status:'pending'};const {data,error}=await db.from('promotion_requests').insert(row).select('id').single();if(error)throw error;$('#promotion-form').reset();setText('#promotion-status',`Demande ${data.id.slice(0,8)} envoyée.`);await loadPromotions();toast('Demande de passage transmise.');});}
-async function loadPromotions(){const body=$('#promotions-body');if(!body)return;body.replaceChildren();const {data,error}=await db.from('promotion_requests').select('*').eq('user_id',currentUser.id).order('created_at',{ascending:false});if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucune demande enregistrée.');td.colSpan=4;tr.append(td);body.append(tr);return;}data.forEach(p=>{const tr=document.createElement('tr');[dateFr(p.created_at),`${p.first_name} ${p.last_name}`,p.requested_class,p.status==='approved'?'Validé':p.status==='rejected'?'Refusé':'En attente'].forEach(v=>tr.append(makeElement('td','',v)));body.append(tr);});}
-async function submitPayment(event){event.preventDefault();await action($('#payment-form button[type="submit"]'),async()=>{const studentId=await resolveCurrentStudentId();if(!studentId)throw new Error('Aucun élève n’est associé à votre compte. Demandez à l’administration de rattacher ce compte à un dossier élève.');const amount=Number(valueOf('#payment-amount'));if(!Number.isFinite(amount)||amount<=0)throw new Error('Saisissez un montant positif.');const {data,error}=await db.from('payments').insert({student_id:studentId,category:valueOf('#payment-type'),amount,payment_date:valueOf('#payment-date'),reference:valueOf('#payment-reference')||null,recorded_by:currentUser.id,status:'pending'}).select('id').single();if(error)throw error;$('#payment-form').reset();setValue('#payment-date',new Date().toISOString().slice(0,10));setText('#payment-status',`Déclaration ${data.id.slice(0,8)} envoyée et en attente de vérification.`);toast('Déclaration transmise à la comptabilité.');await loadPayments();});}
-
-function printReceipt(payment){
-  if(payment.status!=='confirmed'){toast('Le reçu ne peut être imprimé qu’après confirmation du paiement.',true);return;}
-  const student=payment.students||{};
-  const win=window.open('','_blank','width=720,height=850');
-  if(!win){toast('Autorisez les fenêtres pop-up pour imprimer le reçu.',true);return;}
-  win.document.write(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Reçu scolaire</title><style>body{font:15px Arial,sans-serif;color:#1d2b3c;padding:32px}h1{color:#123b70}table{width:100%;border-collapse:collapse;margin-top:24px}td{padding:12px;border-bottom:1px solid #ddd}.muted{color:#66788c;font-size:12px;margin-top:28px}</style></head><body><h1>100% DE RÉUSSITE</h1><h2>Reçu de paiement</h2><p>Numéro : ${esc(payment.id.slice(0,12).toUpperCase())}</p><table><tr><td>Élève</td><td>${esc(`${student.first_name||''} ${student.last_name||''}`.trim())}</td></tr><tr><td>Motif</td><td>${esc(payment.category)}</td></tr><tr><td>Montant</td><td>${esc(money(payment.amount))}</td></tr><tr><td>Date</td><td>${esc(dateFr(payment.payment_date))}</td></tr><tr><td>Référence</td><td>${esc(payment.reference||'—')}</td></tr><tr><td>Statut</td><td>CONFIRMÉ PAR LA COMPTABILITÉ</td></tr></table><p class="muted">Document généré par la plateforme 100% DE RÉUSSITE. Conservez ce justificatif.</p><script>window.onload=()=>window.print();<\/script></body></html>`);
-  win.document.close();
+function toast(message, error = false) {
+  const el = $("#toast");
+  if (!el) return;
+  el.textContent = message;
+  el.style.background = error ? "#a83232" : "#123b70";
+  el.classList.add("show");
+  window.setTimeout(() => el.classList.remove("show"), 3600);
+}
+function authMessage(message, error = true) {
+  const el = $("#auth-message");
+  if (el) {
+    el.textContent = message;
+    el.style.color = error ? "#b13c3c" : "#13806c";
+  }
+}
+function banner(message, state = "") {
+  const el = $("#connection-banner");
+  if (el) {
+    el.textContent = message;
+    el.className = "connection-banner " + state;
+  }
+}
+function friendlyError(error) {
+  const m = error?.message || "Une erreur inattendue est survenue.";
+  if (/Invalid login credentials/i.test(m))
+    return "Adresse e-mail ou mot de passe incorrect.";
+  if (/Email not confirmed/i.test(m))
+    return "Confirmez votre adresse e-mail avant de vous connecter.";
+  if (/User already registered/i.test(m))
+    return "Cette adresse e-mail possède déjà un compte.";
+  if (/row-level security|permission denied/i.test(m))
+    return "Accès refusé par les règles de sécurité. Vérifiez le script SQL et les droits de votre compte.";
+  if (/Failed to fetch|NetworkError/i.test(m))
+    return "Connexion impossible. Vérifiez Internet et la configuration Supabase.";
+  return m;
+}
+async function action(button, fn) {
+  if (button) {
+    button.disabled = true;
+    button.dataset.label = button.textContent;
+    button.textContent = "Traitement…";
+  }
+  try {
+    await fn();
+  } catch (e) {
+    console.error(e);
+    toast(friendlyError(e), true);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = button.dataset.label || button.textContent;
+      delete button.dataset.label;
+    }
+  }
+}
+function showAuthMode(mode) {
+  $("#login-form")?.classList.toggle("hidden", mode !== "login");
+  $("#register-form")?.classList.toggle("hidden", mode !== "register");
+  $("#password-recovery-form")?.classList.toggle("hidden", mode !== "recovery");
+  $(".auth-tabs")?.classList.toggle("hidden", mode === "recovery");
+  $("#show-login")?.classList.toggle("active", mode === "login");
+  $("#show-register")?.classList.toggle("active", mode === "register");
+  authMessage("");
+}
+function isAdmin() {
+  return ["admin", "super_admin"].includes(currentRole);
+}
+function isSuperAdmin() {
+  return currentRole === "super_admin";
+}
+function isStaff() {
+  return ["teacher", "admin", "super_admin"].includes(currentRole);
+}
+function updateHeader() {
+  const name =
+    [currentUser?.first_name, currentUser?.last_name]
+      .filter(Boolean)
+      .join(" ") ||
+    currentUser?.email ||
+    "Utilisateur";
+  setText("#topbar-name", name);
+  setText(
+    "#topbar-role",
+    {
+      student: "Élève",
+      parent: "Parent / Tuteur",
+      teacher: "Enseignant",
+      admin: "Administrateur",
+      super_admin: "Super administrateur",
+    }[currentRole] ||
+      currentRole ||
+      ""
+  );
+  setText("#topbar-avatar", name.charAt(0).toUpperCase());
+}
+function showSignedOut() {
+  currentUser = null;
+  currentRole = null;
+  currentStudent = null;
+  $("#app-shell")?.classList.add("hidden");
+  $("#auth-screen")?.classList.remove("hidden");
+  showAuthMode("login");
+}
+async function fetchProfile(user) {
+  const { data, error } = await db
+    .from("profiles")
+    .select("*")
+    .eq("id", user.id)
+    .single();
+  if (error) throw error;
+  return { ...data, email: user.email };
+}
+async function activateUser(user) {
+  if (!user) {
+    showSignedOut();
+    return;
+  }
+  try {
+    const profile = await fetchProfile(user);
+    if (profile.account_status !== "active") {
+      await db.auth.signOut();
+      showSignedOut();
+      authMessage("Ce compte est désactivé. Contactez l’administration.");
+      return;
+    }
+    currentUser = profile;
+    currentRole = profile.role;
+    $("#auth-screen").classList.add("hidden");
+    $("#app-shell").classList.remove("hidden");
+    updateHeader();
+    await startApplication();
+    banner("Connexion sécurisée à Supabase active", "ok");
+  } catch (e) {
+    console.error(e);
+    await db.auth.signOut();
+    showSignedOut();
+    authMessage(
+      "Profil scolaire introuvable. Vérifiez que le script SQL a bien été exécuté."
+    );
+  }
 }
 
-async function submitContact(event){event.preventDefault();await action($('#contact-form button[type="submit"]'),async()=>{const {error}=await db.from('contact_messages').insert({sender_id:currentUser.id,sender_name:valueOf('#contact-name'),sender_email:valueOf('#contact-email'),subject:valueOf('#contact-subject'),message:valueOf('#contact-message')});if(error)throw error;$('#contact-form').reset();setText('#contact-status','Message transmis à l’administration.');toast('Message envoyé.');});}
-
-async function loadAdmin(){if(!isAdmin())return;await Promise.all([loadAdminStats(),loadAdminApplications(),loadAdminPayments(),loadAdminUsers(),loadStaff(),loadMessages(),loadAdminGradeStudents()]);}
-async function loadAdminStats(){const {count:pending,error:p}=await db.from('admission_applications').select('id',{count:'exact',head:true}).eq('status','pending');if(p)throw p;const {count:messages,error:m}=await db.from('contact_messages').select('id',{count:'exact',head:true}).eq('is_read',false);if(m)throw m;setText('#pending-count',pending||0);setText('#message-count',messages||0);}
-async function loadAdminApplications(){const body=$('#applications-admin-body');if(!body||!isAdmin())return;body.replaceChildren();const {data,error}=await db.from('admission_applications').select('*').order('created_at',{ascending:false}).limit(100);if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucune demande reçue.');td.colSpan=6;tr.append(td);body.append(tr);return;}data.forEach(a=>{const tr=document.createElement('tr');[`${a.first_name} ${a.last_name}`,a.requested_class,dateFr(a.created_at),a.status==='approved'?'Validé':a.status==='rejected'?'Refusé':'En attente',String(a.document_paths?.length||0)].forEach(v=>tr.append(makeElement('td','',v)));const td=document.createElement('td');if(a.status==='pending'){const yes=makeElement('button','table-action','Valider');yes.type='button';yes.addEventListener('click',()=>void reviewApplication(a.id,'approved'));const no=makeElement('button','table-action danger','Refuser');no.type='button';no.addEventListener('click',()=>void reviewApplication(a.id,'rejected'));td.append(yes,no);}if(a.document_paths?.length){const docs=makeElement('button','table-action','Documents');docs.type='button';docs.addEventListener('click',()=>void openDocuments(a.document_paths));td.append(docs);}if(!td.childNodes.length)td.textContent='—';tr.append(td);body.append(tr);});}
-async function openDocuments(paths){for(const path of paths||[]){const {data,error}=await db.storage.from(BUCKET).createSignedUrl(path,300);if(!error)window.open(data.signedUrl,'_blank','noopener');}}
-async function reviewApplication(id,decision){await action(null,async()=>{const {error}=await db.rpc('review_admission_application',{application_uuid:id,decision});if(error)throw error;toast(decision==='approved'?'Dossier validé.':'Dossier refusé.');await loadAdminApplications();await loadAdminStats();await loadDashboardStats();await loadAdminGradeStudents();});}
-async function loadAdminPayments(){const body=$('#admin-payments-body');if(!body||!isAdmin())return;body.replaceChildren();const {data,error}=await db.from('payments').select('*,students(first_name,last_name)').order('created_at',{ascending:false}).limit(100);if(error)throw error;if(!data?.length){const tr=document.createElement('tr'),td=makeElement('td','empty-cell','Aucun paiement déclaré.');td.colSpan=7;tr.append(td);body.append(tr);return;}data.forEach(p=>{const s=p.students||{},tr=document.createElement('tr');[`${s.first_name||''} ${s.last_name||''}`,p.category,money(p.amount),p.reference||'—',dateFr(p.payment_date),p.status==='confirmed'?'Confirmé':p.status==='rejected'?'Rejeté':'En attente'].forEach(v=>tr.append(makeElement('td','',v)));const td=document.createElement('td');if(p.status==='pending'){const ok=makeElement('button','table-action','Confirmer');ok.type='button';ok.addEventListener('click',()=>void reviewPayment(p.id,'confirmed'));const no=makeElement('button','table-action danger','Rejeter');no.type='button';no.addEventListener('click',()=>void reviewPayment(p.id,'rejected'));td.append(ok,no);}else td.textContent='—';tr.append(td);body.append(tr);});}
-async function reviewPayment(id,status){await action(null,async()=>{const changes={status,confirmed_by:status==='confirmed'?currentUser.id:null,confirmed_at:status==='confirmed'?new Date().toISOString():null};const {error}=await db.from('payments').update(changes).eq('id',id);if(error)throw error;toast('Statut du paiement mis à jour.');await loadAdminPayments();await loadPayments();});}
-async function loadAdminUsers(){const body=$('#admin-users-body');if(!body||!isAdmin())return;body.replaceChildren();const {data,error}=await db.from('profiles').select('id,email,first_name,last_name,role,account_status').order('created_at',{ascending:false}).limit(150);if(error)throw error;data?.forEach(p=>{const tr=document.createElement('tr');[`${p.first_name} ${p.last_name}`,p.email,p.role,p.account_status==='active'?'Actif':'Désactivé'].forEach(v=>tr.append(makeElement('td','',v)));const td=document.createElement('td');if(p.id!==currentUser.id&&p.role!=='super_admin'){const btn=makeElement('button','table-action',p.account_status==='active'?'Désactiver':'Activer');btn.type='button';btn.addEventListener('click',()=>void toggleUser(p));td.append(btn);if(isSuperAdmin()){const sel=document.createElement('select');['student','parent','teacher','admin'].forEach(role=>{const op=makeElement('option','',role);op.value=role;sel.append(op);});sel.value=p.role;const save=makeElement('button','table-action','Modifier rôle');save.type='button';save.addEventListener('click',()=>void updateRole(p,sel.value));td.append(sel,save);}}else td.textContent='Protégé';tr.append(td);body.append(tr);});}
-async function toggleUser(p){if(!isAdmin()||p.id===currentUser.id)return;await action(null,async()=>{const {error}=await db.from('profiles').update({account_status:p.account_status==='active'?'disabled':'active'}).eq('id',p.id);if(error)throw error;await loadAdminUsers();toast('État du compte modifié.');});}
-async function updateRole(p,role){if(!isSuperAdmin())return toast('Action réservée au super administrateur.',true);await action(null,async()=>{const {error}=await db.from('profiles').update({role}).eq('id',p.id);if(error)throw error;await loadAdminUsers();toast('Rôle mis à jour.');});}
-async function loadStaff(){const grid=$('.role-grid');if(!grid)return;const {data,error}=await db.from('school_staff').select('*').eq('is_active',true).order('position').order('last_name');if(error)throw error;grid.replaceChildren();(data||[]).forEach(person=>{const card=makeElement('article','role-card'),initials=`${person.first_name?.[0]||''}${person.last_name?.[0]||''}`.toUpperCase();card.append(makeElement('span','role-avatar',initials));const info=makeElement('div');info.append(makeElement('strong','',`${person.first_name} ${person.last_name}`),makeElement('small','',person.position+(person.subject?' · '+person.subject:'')));card.append(info);grid.append(card);});}
-async function addTeacher(event){event.preventDefault();await action($('#teacher-form button[type="submit"]'),async()=>{const {error}=await db.from('school_staff').insert({first_name:valueOf('#teacher-first'),last_name:valueOf('#teacher-last'),position:'Enseignant',subject:valueOf('#teacher-subject'),is_active:true});if(error)throw error;$('#teacher-form').reset();setText('#teacher-status','Enseignant ajouté.');await loadStaff();await loadDashboardStats();toast('Enseignant enregistré.');});}
-async function publishAnnouncement(event){event.preventDefault();await action($('#announcement-form button[type="submit"]'),async()=>{const {error}=await db.from('announcements').insert({title:valueOf('#announcement-title'),body:valueOf('#announcement-body'),created_by:currentUser.id,is_published:$('#announcement-published').checked,published_at:$('#announcement-published').checked?new Date().toISOString():null});if(error)throw error;$('#announcement-form').reset();setText('#announcement-status','Annonce enregistrée.');await loadAnnouncements();toast('Annonce enregistrée.');});}
-async function loadAdminGradeStudents(){const select=$('#grade-student');if(!select||!isAdmin())return;const {data,error}=await db.from('students').select('id,first_name,last_name,class_name').eq('status','active').order('last_name');if(error)throw error;select.replaceChildren();const empty=makeElement('option','','Choisir un élève');empty.value='';select.append(empty);(data||[]).forEach(s=>{const op=makeElement('option','',`${s.last_name} ${s.first_name} — ${s.class_name||'Sans classe'}`);op.value=s.id;select.append(op);});const subject=$('#grade-subject');if(subject){subject.replaceChildren();SUBJECTS.forEach(x=>{const op=makeElement('option','',x);op.value=x;subject.append(op);});}}
-async function submitGrade(event){event.preventDefault();await action($('#grade-form button[type="submit"]'),async()=>{const score=Number(valueOf('#grade-score')),coefficient=Number(valueOf('#grade-coefficient'));if(score<0||score>20||coefficient<=0)throw new Error('La note doit être entre 0 et 20 et le coefficient positif.');const {error}=await db.from('grades').insert({student_id:valueOf('#grade-student'),subject:valueOf('#grade-subject'),term:valueOf('#grade-term'),score,coefficient,teacher_id:currentUser.id});if(error)throw error;$('#grade-form').reset();setText('#grade-status','Note enregistrée.');toast('Note publiée.');});}
-async function submitTimetable(event){event.preventDefault();await action($('#schedule-form button[type="submit"]'),async()=>{const start=valueOf('#schedule-start'),end=valueOf('#schedule-end');if(start>=end)throw new Error('L’heure de fin doit être après l’heure de début.');const {error}=await db.from('timetable_entries').insert({class_name:valueOf('#schedule-admin-class'),day_of_week:Number(valueOf('#schedule-day')),subject:valueOf('#schedule-subject'),start_time:start,end_time:end,teacher_name:valueOf('#schedule-teacher')||null});if(error)throw error;$('#schedule-form').reset();setText('#schedule-status','Cours ajouté.');toast('Emploi du temps mis à jour.');});}
-async function addBook(event){event.preventDefault();await action($('#book-form button[type="submit"]'),async()=>{const {error}=await db.from('library_books').insert({title:valueOf('#book-title'),author:valueOf('#book-author')||null,subject:valueOf('#book-subject'),description:valueOf('#book-description')||null,available_copies:1,is_active:true});if(error)throw error;$('#book-form').reset();setText('#book-status','Livre ajouté.');await loadLibrary();toast('Livre ajouté au catalogue.');});}
-async function publishNews(event){event.preventDefault();await action($('#news-form button[type="submit"]'),async()=>{const published=$('#news-publish').checked;const {error}=await db.from('news_posts').insert({category:valueOf('#news-category'),title:valueOf('#news-title'),body:valueOf('#news-body'),source:valueOf('#news-source')||null,is_published:published,created_by:currentUser.id});if(error)throw error;$('#news-form').reset();setText('#news-status','Actualité enregistrée.');await loadNews();toast('Actualité enregistrée.');});}
-async function loadMessages(){const container=$('#admin-messages');if(!container||!isAdmin())return;container.replaceChildren();const {data,error}=await db.from('contact_messages').select('*').order('created_at',{ascending:false}).limit(50);if(error)throw error;if(!data?.length){container.append(makeElement('p','muted','Aucun message reçu.'));return;}data.forEach(m=>{const card=makeElement('article','message-card');card.append(makeElement('strong','',m.subject),makeElement('small','',`${m.sender_name} · ${m.sender_email} · ${dateFr(m.created_at)}`),makeElement('p','',m.message));container.append(card);});}
-
-async function startApplication(){applyRoleNavigation();updateHeader();setValue('#payment-date',new Date().toISOString().slice(0,10));await Promise.all([renderProfile(),loadClasses(),getMyStudent()]);const jobs=[loadAnnouncements(),loadLibrary(),loadNews(),loadPayments(),loadBulletin(),loadTimetable(),loadMyApplications(),loadPromotions()];const results=await Promise.allSettled(jobs);results.filter(x=>x.status==='rejected').forEach(x=>{console.error(x.reason);toast(friendlyError(x.reason),true);});if(isStaff())await Promise.allSettled([loadDashboardStats()]);if(isAdmin())await loadAdmin().catch(e=>toast(friendlyError(e),true));setText('#footer-year',new Date().getFullYear());navigateTo('accueil');}
-
-function bindEvents(){
-  $('#show-login')?.addEventListener('click',()=>showAuthMode('login'));$('#show-register')?.addEventListener('click',()=>showAuthMode('register'));
-  $('#login-form')?.addEventListener('submit',loginAccount);$('#register-form')?.addEventListener('submit',registerAccount);
-  $('#forgot-password')?.addEventListener('click',()=>void action(null,requestPasswordReset));$('#password-recovery-form')?.addEventListener('submit',completePasswordRecovery);
-  $('#logout-button')?.addEventListener('click',()=>void action(null,logout));$('#personal-profile-form')?.addEventListener('submit',saveProfile);$('#profile-photo')?.addEventListener('change',saveProfilePhoto);
-  $('#new-student-form')?.addEventListener('submit',submitNewStudent);$('#promotion-form')?.addEventListener('submit',submitPromotion);$('#payment-form')?.addEventListener('submit',submitPayment);$('#contact-form')?.addEventListener('submit',submitContact);
-  $('#teacher-form')?.addEventListener('submit',addTeacher);$('#announcement-form')?.addEventListener('submit',publishAnnouncement);$('#grade-form')?.addEventListener('submit',submitGrade);$('#schedule-form')?.addEventListener('submit',submitTimetable);$('#book-form')?.addEventListener('submit',addBook);$('#news-form')?.addEventListener('submit',publishNews);
-  $('#book-search')?.addEventListener('input',renderLibrary);$('#book-filter')?.addEventListener('change',renderLibrary);$('#schedule-class')?.addEventListener('change',()=>void loadTimetable().catch(e=>toast(friendlyError(e),true)));$('#report-term')?.addEventListener('change',()=>void loadBulletin().catch(e=>toast(friendlyError(e),true)));
-  $('#refresh-admin')?.addEventListener('click',()=>void loadAdmin().catch(e=>toast(friendlyError(e),true)));
-  $$('.nav-link[data-view]').forEach(b=>b.addEventListener('click',()=>navigateTo(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>navigateTo(b.dataset.go)));$('#menu-toggle')?.addEventListener('click',()=>$('#sidebar')?.classList.toggle('open'));
+async function registerAccount(event) {
+  event.preventDefault();
+  await action($('#register-form button[type="submit"]'), async () => {
+    const first_name = valueOf("#register-firstname"),
+      last_name = valueOf("#register-lastname"),
+      email = valueOf("#register-email").toLowerCase(),
+      password = $("#register-password").value,
+      role = valueOf("#register-role") === "parent" ? "parent" : "student";
+    if (!first_name || !last_name || password.length < 8)
+      throw new Error(
+        "Renseignez les informations et un mot de passe d’au moins 8 caractères."
+      );
+    const { data, error } = await db.auth.signUp({
+      email,
+      password,
+      options: { data: { first_name, last_name, role } },
+    });
+    if (error) throw error;
+    $("#register-form").reset();
+    if (data.session) {
+      await activateUser(data.user);
+      toast("Compte créé.");
+    } else {
+      showAuthMode("login");
+      authMessage(
+        "Compte créé. Ouvrez le lien de confirmation envoyé par e-mail, puis connectez-vous.",
+        false
+      );
+    }
+  });
+}
+async function loginAccount(event) {
+  event.preventDefault();
+  await action($('#login-form button[type="submit"]'), async () => {
+    const email = valueOf("#login-email").toLowerCase(),
+      password = $("#login-password").value;
+    if (!email || !password)
+      throw new Error("Saisissez votre e-mail et votre mot de passe.");
+    const { data, error } = await db.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) throw error;
+    $("#login-form").reset();
+    await activateUser(data.user);
+  });
+}
+async function requestPasswordReset() {
+  const email = valueOf("#login-email").toLowerCase();
+  if (!email) {
+    authMessage(
+      "Saisissez d’abord votre adresse e-mail dans le formulaire de connexion."
+    );
+    return;
+  }
+  const { error } = await db.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.href.split("#")[0],
+  });
+  if (error) throw error;
+  authMessage("Un lien de réinitialisation a été envoyé par e-mail.", false);
+}
+async function completePasswordRecovery(event) {
+  event.preventDefault();
+  await action($('#password-recovery-form button[type="submit"]'), async () => {
+    const password = valueOf("#recovery-password");
+    if (password.length < 8)
+      throw new Error("Le mot de passe doit contenir au moins 8 caractères.");
+    const { error } = await db.auth.updateUser({ password });
+    if (error) throw error;
+    await db.auth.signOut();
+    $("#password-recovery-form").reset();
+    showSignedOut();
+    authMessage("Mot de passe modifié. Vous pouvez vous connecter.", false);
+  });
+}
+async function logout() {
+  const { error } = await db.auth.signOut();
+  if (error) throw error;
+  showSignedOut();
+  toast("Vous êtes déconnecté.");
 }
 
-async function initialize(){bindEvents();if(!window.supabase?.createClient){banner('Client Supabase introuvable','error');authMessage('Impossible de charger la bibliothèque Supabase. Vérifiez Internet.');return;}if(!SUPABASE_URL||!SUPABASE_ANON_KEY||SUPABASE_URL.includes('VOTRE-PROJET')||SUPABASE_ANON_KEY.includes('VOTRE_CLE')){banner('Configuration Supabase à compléter','error');authMessage('Le site est prêt. Renseignez le Project URL et la clé publishable de votre projet dans supabase-config.js.');return;}db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:false,autoRefreshToken:true,detectSessionInUrl:true}});const {data,error}=await db.auth.getSession();if(error)throw error;banner('Connexion au serveur Supabase établie','ok');if(window.location.hash.includes('type=recovery')){showSignedOut();showAuthMode('recovery');authMessage('Choisissez votre nouveau mot de passe.',false);}else if(data.session?.user)await activateUser(data.session.user);else showSignedOut();const {data:listener}=db.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){showSignedOut();showAuthMode('recovery');authMessage('Choisissez votre nouveau mot de passe.',false);return;}if(event==='SIGNED_OUT'){showSignedOut();return;}if(event==='SIGNED_IN'&&session?.user&&currentUser?.id!==session.user.id)Promise.resolve().then(()=>activateUser(session.user));});authSubscription=listener?.subscription;}
+function applyRoleNavigation() {
+  const adminLink = $('.nav-link[data-view="dashboard-admin"]');
+  if (adminLink) adminLink.classList.toggle("hidden", !isAdmin());
+  const studentsLink = $('.nav-link[data-view="dashboard-eleves"]');
+  if (studentsLink) studentsLink.classList.toggle("hidden", !isStaff());
+  $$(".admin-only").forEach((el) => el.classList.toggle("hidden", !isAdmin()));
+}
+function navigateTo(name) {
+  const panel = $("#view-" + name);
+  if (!panel) return;
+  if (name === "dashboard-admin" && !isAdmin()) return;
+  if (name === "dashboard-eleves" && !isStaff()) return;
+  $$(".view-panel").forEach((el) => el.classList.add("hidden"));
+  panel.classList.remove("hidden");
+  $$(".nav-link[data-view]").forEach((el) =>
+    el.classList.toggle("active", el.dataset.view === name)
+  );
+  setText(
+    "#current-page-title",
+    $('.nav-link[data-view="' + name + '"]')?.textContent.trim() || name
+  );
+  $("#sidebar")?.classList.remove("open");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (name === "bulletin") void loadBulletin();
+  if (name === "facturation") void loadPayments();
+  if (name === "dashboard-admin" && isAdmin()) void loadAdmin();
+  if (name === "nouvelle-inscription") void loadMyApplications();
+  if (name === "promotion") void loadPromotions();
+}
 
-document.addEventListener('DOMContentLoaded',()=>initialize().catch(e=>{console.error(e);banner('Erreur de connexion','error');authMessage(friendlyError(e));}));
+async function getMyStudent() {
+  currentStudent = null;
+  if (currentRole === "student") {
+    const { data, error } = await db
+      .from("students")
+      .select("*")
+      .eq("user_id", currentUser.id)
+      .maybeSingle();
+    if (error) throw error;
+    currentStudent = data;
+  } else if (currentRole === "parent") {
+    const { data: links, error } = await db
+      .from("parent_student_links")
+      .select("student_id")
+      .eq("parent_id", currentUser.id);
+    if (error) throw error;
+    if (links?.length) {
+      const { data, error: studentError } = await db
+        .from("students")
+        .select("*")
+        .in(
+          "id",
+          links.map((x) => x.student_id)
+        )
+        .order("last_name");
+      if (studentError) throw studentError;
+      currentStudent = data?.[0] || null;
+    }
+  }
+}
+async function renderProfile() {
+  setValue("#profile-lastname", currentUser.last_name);
+  setValue("#profile-firstname", currentUser.first_name);
+  setValue("#profile-gender", currentUser.gender || "");
+  setValue("#profile-birthdate", currentUser.birth_date || "");
+  setValue("#profile-birthplace", currentUser.birth_place || "");
+  setValue("#profile-phone", currentUser.phone || "");
+  setValue("#profile-email", currentUser.email || "");
+  setValue("#profile-address", currentUser.address || "");
+  setValue("#profile-father", currentUser.father_name || "");
+  setValue("#profile-mother", currentUser.mother_name || "");
+  setText(
+    "#profile-display-name",
+    [currentUser.first_name, currentUser.last_name].filter(Boolean).join(" ") ||
+      currentUser.email
+  );
+  setText(
+    "#profile-display-id",
+    "Identifiant : " + (currentUser.public_id || currentUser.id)
+  );
+  const box = $("#profile-photo-preview");
+  if (box) {
+    box.textContent = "👤";
+    if (currentUser.avatar_path) {
+      const { data, error } = await db.storage
+        .from(BUCKET)
+        .createSignedUrl(currentUser.avatar_path, 1800);
+      if (!error) {
+        const img = makeElement("img");
+        img.src = data.signedUrl;
+        img.alt = "Photo de profil";
+        box.replaceChildren(img);
+      }
+    }
+  }
+}
+async function saveProfile(event) {
+  event.preventDefault();
+  await action($('#personal-profile-form button[type="submit"]'), async () => {
+    const updates = {
+      first_name: valueOf("#profile-firstname"),
+      last_name: valueOf("#profile-lastname"),
+      gender: valueOf("#profile-gender") || null,
+      birth_date: valueOf("#profile-birthdate") || null,
+      birth_place: valueOf("#profile-birthplace") || null,
+      phone: valueOf("#profile-phone") || null,
+      address: valueOf("#profile-address") || null,
+      father_name: valueOf("#profile-father") || null,
+      mother_name: valueOf("#profile-mother") || null,
+    };
+    const { data, error } = await db
+      .from("profiles")
+      .update(updates)
+      .eq("id", currentUser.id)
+      .select()
+      .single();
+    if (error) throw error;
+    currentUser = { ...currentUser, ...data };
+    updateHeader();
+    await renderProfile();
+    setText("#profile-status", "Profil enregistré dans Supabase.");
+    toast("Profil mis à jour.");
+  });
+}
+async function saveProfilePhoto(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
+    toast("Choisissez une image de 5 Mo maximum.", true);
+    event.target.value = "";
+    return;
+  }
+  await action(null, async () => {
+    const path = `${currentUser.id}/profile/${crypto.randomUUID()}-${safeName( file.name )}`;
+    const { error: upError } = await db.storage
+      .from(BUCKET)
+      .upload(path, file, { contentType: file.type, upsert: false });
+    if (upError) throw upError;
+    const { data, error } = await db
+      .from("profiles")
+      .update({ avatar_path: path })
+      .eq("id", currentUser.id)
+      .select()
+      .single();
+    if (error) throw error;
+    currentUser = { ...currentUser, ...data };
+    await renderProfile();
+    toast("Photo enregistrée dans Supabase Storage.");
+  });
+  event.target.value = "";
+}
+
+let classRows = [];
+async function loadClasses() {
+  const { data, error } = await db
+    .from("school_classes")
+    .select("name,level,sort_order")
+    .order("sort_order");
+  if (error) throw error;
+  classRows = data || [];
+  [
+    "#schedule-class",
+    "#new-class",
+    "#promotion-class",
+    "#schedule-admin-class",
+  ].forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    const old = el.value;
+    el.replaceChildren();
+    const first = makeElement(
+      "option",
+      "",
+      sel === "#schedule-class"
+        ? "Choisir une classe"
+        : "Sélectionner une classe"
+    );
+    first.value = "";
+    el.append(first);
+    const groups = new Map();
+    classRows.forEach((x) => {
+      if (!groups.has(x.level)) groups.set(x.level, []);
+      groups.get(x.level).push(x);
+    });
+    groups.forEach((rows, level) => {
+      const group = makeElement("optgroup");
+      group.label = level;
+      rows.forEach((x) => {
+        const op = makeElement("option", "", x.name);
+        op.value = x.name;
+        group.append(op);
+      });
+      el.append(group);
+    });
+    if (classRows.some((x) => x.name === old)) el.value = old;
+  });
+}
+async function loadDashboardStats() {
+  if (!isStaff()) return;
+  const { data: students, error } = await db
+    .from("students")
+    .select("id,gender,class_name,status");
+  if (error) throw error;
+  const active = (students || []).filter((x) => x.status === "active");
+  const { count: teachers, error: te } = await db
+    .from("school_staff")
+    .select("id", { count: "exact", head: true })
+    .eq("position", "Enseignant")
+    .eq("is_active", true);
+  if (te) throw te;
+  const { count: classes, error: ce } = await db
+    .from("school_classes")
+    .select("id", { count: "exact", head: true });
+  if (ce) throw ce;
+  setText("#admin-student-count", active.length);
+  setText("#student-total-big", active.length);
+  setText("#teacher-count", teachers || 0);
+  setText("#class-count", classes || 0);
+  setText("#boys-total", active.filter((x) => x.gender === "Masculin").length);
+  setText("#girls-total", active.filter((x) => x.gender === "Féminin").length);
+  const body = $("#class-stats-body");
+  if (body) {
+    body.replaceChildren();
+    classRows.forEach((cl, i) => {
+      const rows = active.filter((s) => s.class_name === cl.name);
+      const tr = document.createElement("tr");
+      [
+        cl.name,
+        rows.filter((x) => x.gender === "Masculin").length,
+        rows.filter((x) => x.gender === "Féminin").length,
+        rows.length,
+      ].forEach((v) => tr.append(makeElement("td", "", v)));
+      body.append(tr);
+    });
+    const total = document.createElement("tr");
+    [
+      "TOTAL",
+      active.filter((x) => x.gender === "Masculin").length,
+      active.filter((x) => x.gender === "Féminin").length,
+      active.length,
+    ].forEach((v) => total.append(makeElement("th", "", v)));
+    $("#class-stats-foot")?.replaceChildren(total);
+  }
+}
+
+async function loadAnnouncements() {
+  const { data, error } = await db
+    .from("announcements")
+    .select("id,title,body,published_at")
+    .eq("is_published", true)
+    .order("published_at", { ascending: false })
+    .limit(30);
+  if (error) throw error;
+  const home = $("#home-announcements"),
+    list = $("#announcements-list");
+  home?.replaceChildren();
+  list?.replaceChildren();
+  if (!data?.length) {
+    home?.append(makeElement("p", "muted", "Aucune annonce publiée."));
+    list?.append(makeElement("p", "muted", "Aucune annonce publiée."));
+    return;
+  }
+  data.slice(0, 3).forEach((row) => {
+    if (!home) return;
+    const item = makeElement("div", "compact-item");
+    item.append(makeElement("span", "compact-dot"));
+    const content = makeElement("div");
+    content.append(
+      makeElement("strong", "", row.title),
+      makeElement("small", "", row.body)
+    );
+    item.append(content);
+    home.append(item);
+  });
+  data.forEach((row) => {
+    if (!list) return;
+    const card = makeElement("article", "announcement-card"),
+      date = makeElement("div", "announcement-date"),
+      published = new Date(row.published_at || row.created_at);
+    date.append(
+      makeElement("strong", "", String(published.getDate()).padStart(2, "0")),
+      makeElement(
+        "small",
+        "",
+        new Intl.DateTimeFormat("fr-FR", { month: "short" })
+          .format(published)
+          .toUpperCase()
+      )
+    );
+    const content = makeElement("div");
+    content.append(
+      makeElement("h3", "", row.title),
+      makeElement("p", "", row.body)
+    );
+    card.append(date, content);
+    list.append(card);
+  });
+}
+
+async function loadLibrary() {
+  const { data, error } = await db
+    .from("library_books")
+    .select("*")
+    .eq("is_active", true)
+    .order("title");
+  if (error) throw error;
+  libraryRows = data || [];
+  renderLibrary();
+}
+function renderLibrary() {
+  const container = $("#library-grid");
+  if (!container) return;
+  const q = valueOf("#book-search").toLocaleLowerCase("fr"),
+    category = valueOf("#book-filter") || "Toutes";
+  container.replaceChildren();
+  const rows = libraryRows.filter(
+    (b) =>
+      (category === "Toutes" || b.subject === category) &&
+      `${b.title} ${b.author || ""} ${b.subject || ""}`
+        .toLocaleLowerCase("fr")
+        .includes(q)
+  );
+  if (!rows.length) { 
+
+    container.append(makeElement("p", "muted", "
+                                       makeElement("p", "", m.message)
+    );
+    container.append(card);
+  });
+}
+
+async function startApplication() {
+  applyRoleNavigation();
+  updateHeader();
+  setValue("#payment-date", new Date().toISOString().slice(0, 10));
+  await Promise.all([renderProfile(), loadClasses(), getMyStudent()]);
+  const jobs = [
+    loadAnnouncements(),
+    loadLibrary(),
+    loadNews(),
+    loadPayments(),
+    loadBulletin(),
+    loadTimetable(),
+    loadMyApplications(),
+    loadPromotions(),
+  ];
+  const results = await Promise.allSettled(jobs);
+  results
+    .filter((x) => x.status === "rejected")
+    .forEach((x) => {
+      console.error(x.reason);
+      toast(friendlyError(x.reason), true);
+    });
+  if (isStaff()) await Promise.allSettled([loadDashboardStats()]);
+  if (isAdmin()) await loadAdmin().catch((e) => toast(friendlyError(e), true));
+  setText("#footer-year", new Date().getFullYear());
+  navigateTo("accueil");
+}
+
+function bindEvents() {
+  $("#show-login")?.addEventListener("click", () => showAuthMode("login"));
+  $("#show-register")?.addEventListener("click", () =>
+    showAuthMode("register")
+  );
+  $("#login-form")?.addEventListener("submit", loginAccount);
+  $("#register-form")?.addEventListener("submit", registerAccount);
+  $("#forgot-password")?.addEventListener(
+    "click",
+    () => void action(null, requestPasswordReset)
+  );
+  $("#password-recovery-form")?.addEventListener(
+    "submit",
+    completePasswordRecovery
+  );
+  $("#logout-button")?.addEventListener(
+    "click",
+    () => void action(null, logout)
+  );
+  $("#personal-profile-form")?.addEventListener("submit", saveProfile);
+  $("#profile-photo")?.addEventListener("change", saveProfilePhoto);
+  $("#new-student-form")?.addEventListener("submit", submitNewStudent);
+  $("#promotion-form")?.addEventListener("submit", submitPromotion);
+  $("#payment-form")?.addEventListener("submit", submitPayment);
+  $("#contact-form")?.addEventListener("submit", submitContact);
+  $("#teacher-form")?.addEventListener("submit", addTeacher);
+  $("#announcement-form")?.addEventListener("submit", publishAnnouncement);
+  $("#grade-form")?.addEventListener("submit", submitGrade);
+  $("#schedule-form")?.addEventListener("submit", submitTimetable);
+  $("#book-form")?.addEventListener("submit", addBook);
+  $("#news-form")?.addEventListener("submit", publishNews);
+  $("#book-search")?.addEventListener("input", renderLibrary);
+  $("#book-filter")?.addEventListener("change", renderLibrary);
+  $("#schedule-class")?.addEventListener(
+    "change",
+    () => void loadTimetable().catch((e) => toast(friendlyError(e), true))
+  );
+  $("#report-term")?.addEventListener(
+    "change",
+    () => void loadBulletin().catch((e) => toast(friendlyError(e), true))
+  );
+  $("#refresh-admin")?.addEventListener(
+    "click",
+    () => void loadAdmin().catch((e) => toast(friendlyError(e), true))
+  );
+  $$(".nav-link[data-view]").forEach((b) =>
+    b.addEventListener("click", () => navigateTo(b.dataset.view))
+  );
+  $$("[data-go]").forEach((b) =>
+    b.addEventListener("click", () => navigateTo(b.dataset.go))
+  );
+  $("#menu-toggle")?.addEventListener("click", () =>
+    $("#sidebar")?.classList.toggle("open")
+  );
+}
+
+async function initialize() {
+  bindEvents();
+  if (!window.supabase?.createClient) {
+    banner("Client Supabase introuvable", "error");
+    authMessage(
+      "Impossible de charger la bibliothèque Supabase. Vérifiez Internet."
+    );
+    return;
+  }
+  if (
+    !SUPABASE_URL ||
+    !SUPABASE_ANON_KEY ||
+    SUPABASE_URL.includes("VOTRE-PROJET") ||
+    SUPABASE_ANON_KEY.includes("VOTRE_CLE")
+  ) {
+    banner("Configuration Supabase à compléter", "error");
+    authMessage(
+      "Le site est prêt. Renseignez le Project URL et la clé publishable de votre projet dans supabase-config.js."
+    );
+    return;
+  }
+  db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  const { data, error } = await db.auth.getSession();
+  if (error) throw error;
+  banner("Connexion au serveur Supabase établie", "ok");
+  if (window.location.hash.includes("type=recovery")) {
+    showSignedOut();
+    showAuthMode("recovery");
+    authMessage("Choisissez votre nouveau mot de passe.", false);
+     return;
+    }
+    if (event === "SIGNED_OUT") {
+      showSignedOut();
+      return;
+    }
+    if (
+      event === "SIGNED_IN" &&
+      session?.user &&
+      currentUser?.id !== session.user.id
+    )
+      Promise.resolve().then(() => activateUser(session.user));
+  });
+  authSubscription = listener?.subscription;
+}
+
+document.addEventListener("DOMContentLoaded", () =>
+  initialize().catch((e) => {
+    console.error(e);
+    banner("Erreur de connexion", "error");
+    authMessage(friendlyError(e));
+  })
+);
