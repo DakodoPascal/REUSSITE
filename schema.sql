@@ -453,8 +453,7 @@ create policy classes_read_authenticated on public.school_classes for select to 
 drop policy if exists classes_admin_manage on public.school_classes;
 create policy classes_admin_manage on public.school_classes for all to authenticated
 using (public.is_school_admin()) with check (public.is_school_admin());
-
--- Élèves : l'élève, ses parents rattachés, le personnel et l'administration.
+ --- Élèves : l'élève, ses parents rattachés, le personnel et l'administration.
 drop policy if exists students_read_authorized on public.students;
 create policy students_read_authorized on public.students for select to authenticated
 using (
@@ -467,7 +466,6 @@ using (
 drop policy if exists students_admin_manage on public.students;
 create policy students_admin_manage on public.students for all to authenticated
 using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Liens parent-enfant : lecture du lien propre, gestion réservée à l'administration.
 drop policy if exists parent_links_read_own on public.parent_student_links;
 create policy parent_links_read_own on public.parent_student_links for select to authenticated
@@ -475,7 +473,6 @@ using ((parent_id = auth.uid() and public.is_active_school_user()) or public.is_
 drop policy if exists parent_links_admin_manage on public.parent_student_links;
 create policy parent_links_admin_manage on public.parent_student_links for all to authenticated
 using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Admissions : soumission et consultation personnelle ; traitement par admin.
 drop policy if exists admissions_read_own_or_admin on public.admission_applications;
 create policy admissions_read_own_or_admin on public.admission_applications for select to authenticated
@@ -484,12 +481,8 @@ drop policy if exists admissions_insert_own on public.admission_applications;
 create policy admissions_insert_own on public.admission_applications for insert to authenticated
 with check (submitted_by = auth.uid() and public.is_active_school_user() and status = 'pending');
 drop policy if exists admissions_admin_update on public.admission_applications;
-create policy admissions_admin_update on public.admission_applications for update to authenticated
-using (public.is_school_admin()) with check (public.is_school_admin());
-drop policy if exists admissions_admin_delete on public.admission_applications;
-create policy admissions_admin_delete on public.admission_applications for delete to authenticated using (public.is_school_admin());
 
--- Passage de classe.
+create po-- Passage de classe.
 drop policy if exists promotion_read_own_or_admin on public.promotion_requests;
 create policy promotion_read_own_or_admin on public.promotion_requests for select to authenticated using ((user_id = auth.uid() and public.is_active_school_user()) or public.is_school_admin());
 drop policy if exists promotion_insert_own on public.promotion_requests;
@@ -502,13 +495,15 @@ drop policy if exists staff_read_authenticated on public.school_staff;
 create policy staff_read_authenticated on public.school_staff for select to authenticated using (public.is_active_school_user());
 drop policy if exists staff_admin_manage on public.school_staff;
 create policy staff_admin_manage on public.school_staff for all to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
-
+policy admissions_admin_update on public.admission_applications for update to authenticated
+using (public.is_school_admin()) with check (public.is_school_admin());
+drop policy if exists admissions_admin_delete on public.admission_applications;
+create policy admissions_admin_delete on public.admission_applications for delete to authenticated using (public.is_school_admin());
 -- Annonces.
 drop policy if exists announcements_read_published on public.announcements;
 create policy announcements_read_published on public.announcements for select to authenticated using ((is_published and public.is_active_school_user()) or public.is_school_admin());
 drop policy if exists announcements_admin_manage on public.announcements;
 create policy announcements_admin_manage on public.announcements for all to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Notes : visibles uniquement par l'élève concerné, son parent et le personnel autorisé.
 drop policy if exists grades_read_authorized on public.grades;
 create policy grades_read_authorized on public.grades for select to authenticated
@@ -526,7 +521,6 @@ drop policy if exists grades_admin_manage on public.grades;
 create policy grades_admin_manage on public.grades for update to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
 drop policy if exists grades_admin_delete on public.grades;
 create policy grades_admin_delete on public.grades for delete to authenticated using (public.is_school_admin());
-
 -- Emploi du temps.
 drop policy if exists timetable_read_authenticated on public.timetable_entries;
 create policy timetable_read_authenticated on public.timetable_entries for select to authenticated using (public.is_active_school_user());
@@ -555,7 +549,6 @@ with check (
 drop policy if exists payments_admin_update on public.payments;
 create policy payments_admin_update on public.payments for update to authenticated
 using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Messages : créateur et administration.
 drop policy if exists messages_read_own_or_admin on public.contact_messages;
 create policy messages_read_own_or_admin on public.contact_messages for select to authenticated using ((sender_id = auth.uid() and public.is_active_school_user()) or public.is_school_admin());
@@ -563,7 +556,6 @@ drop policy if exists messages_insert_own on public.contact_messages;
 create policy messages_insert_own on public.contact_messages for insert to authenticated with check (sender_id = auth.uid() and public.is_active_school_user());
 drop policy if exists messages_admin_update on public.contact_messages;
 create policy messages_admin_update on public.contact_messages for update to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Bibliothèque et demandes d'ouvrages.
 drop policy if exists books_read_active on public.library_books;
 create policy books_read_active on public.library_books for select to authenticated using ((is_active and public.is_active_school_user()) or public.is_school_admin());
@@ -575,13 +567,11 @@ drop policy if exists book_requests_insert_own on public.book_requests;
 create policy book_requests_insert_own on public.book_requests for insert to authenticated with check (user_id = auth.uid() and public.is_active_school_user() and status = 'pending');
 drop policy if exists book_requests_admin_manage on public.book_requests;
 create policy book_requests_admin_manage on public.book_requests for all to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- Actualités.
 drop policy if exists news_read_published on public.news_posts;
 create policy news_read_published on public.news_posts for select to authenticated using ((is_published and public.is_active_school_user()) or public.is_school_admin());
 drop policy if exists news_admin_manage on public.news_posts;
 create policy news_admin_manage on public.news_posts for all to authenticated using (public.is_school_admin()) with check (public.is_school_admin());
-
 -- ------------------------------------------------------------
 -- Stockage : documents privés, pas d'URL publique permanente.
 -- ------------------------------------------------------------
@@ -589,8 +579,7 @@ insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_typ
 values ('school-documents','school-documents',false,10485760,array['image/jpeg','image/png','image/webp','application/pdf'])
 on conflict (id) do update set public=false, file_size_limit=10485760,
   allowed_mime_types=array['image/jpeg','image/png','image/webp','application/pdf'];
-
- drop policy if exists school_documents_upload_own on storage.objects;
+drop policy if exists school_documents_upload_own on storage.objects;
 create policy school_documents_upload_own on storage.objects for insert to authenticated
 with check (
   bucket_id = 'school-documents'
@@ -609,8 +598,7 @@ using (
   bucket_id = 'school-documents'
   and ((split_part(name,'/',1) = auth.uid()::text and public.is_active_school_user()) or public.is_school_admin())
 );
-
--- ------------------------------------------------------------
+- ------------------------------------------------------------
 -- Classes et ouvrages initiaux : exemples modifiables par l'administration.
 -- ------------------------------------------------------------
 insert into public.school_classes(name,level,sort_order) values
@@ -627,12 +615,4 @@ insert into public.library_books(title,author,subject,description,book_code,avai
 ('Histoire et géographie','Collection pédagogique','Histoire-Géographie','Repères historiques et géographiques.','HG-001',3,true),
 ('English for learners','School Edition','Langues','Ressources de base pour apprendre l’anglais.','EN-001',4,true)
 on conflict do nothing;
-
--- ------------------------------------------------------------
--- CRÉATION DU PREMIER ADMINISTRATEUR
--- 1) Créez d'abord un compte normal depuis le site.
--- 2) Remplacez l'adresse ci-dessous et exécutez uniquement cette requête.
--- 3) Ne publiez jamais une clé service_role dans les fichiers du site.
--- ------------------------------------------------------------
--- update public.profiles set role = 'super_admin' where email = 'votre.email@example.com';
 
