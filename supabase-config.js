@@ -1,10 +1,5 @@
-/*
- * Configuration publique du client Supabase.
- * Remplacez ces deux valeurs par celles de VOTRE projet scolaire :
- * Supabase > Project Settings > API (Project URL + publishable/anon key).
- * Ne placez JAMAIS une service_role key dans ce fichier.
- */
+// Configuration publique Supabase pour 100% DE REUSSITE
 window.SUPABASE_CONFIG = {
-  url: 'https://VOTRE-PROJET.supabase.co',
-  anonKey: 'VOTRE_CLE_PUBLISHABLE_OU_ANON'
+  url: "https://qwylexffcvlgfsozvtvx.supabase.co",
+  anonKey: "sb_publishable_JT-xtN3zvJty1s_95ksfEA_D-qMOhVy",
 };
